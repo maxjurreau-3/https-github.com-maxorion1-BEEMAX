@@ -1,17 +1,4 @@
-import type { SportsGame, SportsTeam } from "./types.js";
-
-export interface GetGamesResponse {
-  games: SportsGame[];
-}
-
-export interface GetGameResponse {
-  game: SportsGame;
-}
-
-export interface GetTeamsResponse {
-  teams: SportsTeam[];
-}
-
-export interface GetTeamResponse {
-  team: SportsTeam;
-}
+export type {
+  GetGameResponse, GetGamesResponse, GetInjuriesResponse, GetPlayersResponse,
+  GetStandingsResponse, GetTeamResponse, GetTeamsResponse,
+} from "../../max-core/contracts/index.js";
