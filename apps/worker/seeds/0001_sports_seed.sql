@@ -1,12 +1,16 @@
 -- MAX-SPORTS development reference data: NFL (32) and NBA (30).
--- Safe to re-run: existing rows with these IDs are left unchanged.
+-- Safe to re-run: deterministic IDs are upserted, so corrections are applied without duplicates.
 BEGIN;
 
 INSERT INTO sports_leagues (id, code, name, sport)
 VALUES
   ('league_nfl', 'NFL', 'National Football League', 'Football'),
   ('league_nba', 'NBA', 'National Basketball Association', 'Basketball')
-ON CONFLICT(id) DO NOTHING;
+ON CONFLICT(id) DO UPDATE SET
+  code = excluded.code,
+  name = excluded.name,
+  sport = excluded.sport,
+  active = 1;
 
 INSERT INTO sports_teams (
   id, league_id, name, city, abbreviation, conference_name, division_name
@@ -74,6 +78,17 @@ VALUES
   ('nba_mem','league_nba','Grizzlies','Memphis','MEM','West','Southwest'),
   ('nba_no','league_nba','Pelicans','New Orleans','NOP','West','Southwest'),
   ('nba_sa','league_nba','Spurs','San Antonio','SAS','West','Southwest')
-ON CONFLICT(id) DO NOTHING;
+ON CONFLICT(id) DO UPDATE SET
+  league_id = excluded.league_id,
+  name = excluded.name,
+  city = excluded.city,
+  abbreviation = excluded.abbreviation,
+  conference_name = excluded.conference_name,
+  division_name = excluded.division_name,
+  active = 1;
+
+INSERT INTO seed_history (seed_name, executed_at)
+VALUES ('0001_sports_seed', CURRENT_TIMESTAMP)
+ON CONFLICT(seed_name) DO UPDATE SET executed_at = excluded.executed_at;
 
 COMMIT;
