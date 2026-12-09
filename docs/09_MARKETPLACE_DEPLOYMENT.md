@@ -1,44 +1,42 @@
-# Public Marketplace storefront deployment
+# Marketplace deployment
 
-This deploys the separate customer-facing storefront in `apps/marketplace` and its public API Worker. It does not replace the Portal OS1 Pages project or its private Worker.
+The Marketplace storefront (`apps/marketplace`) and public API Worker (`apps/worker/src/marketplace-worker.ts`) deploy together as one Cloudflare Worker. Wrangler uploads the Vite build in `apps/marketplace/dist` as static assets; `/api/*` requests run through the Worker, and other paths use the SPA fallback. The Marketplace frontend calls the API on the same origin, so the standalone Pages project and `VITE_API_BASE` are not needed for this deployment.
 
-## Cloudflare setup without a custom domain
+## Cloudflare Workers Builds from GitHub
 
-This setup uses the Pages hostname `https://max-games.pages.dev` and the Marketplace Worker `workers.dev` hostname. It does not require a Cloudflare zone. The Marketplace frontend reads the API base from the Pages build variable `VITE_API_BASE`.
+Connect this repository to a **Worker** deployment in the Cloudflare dashboard and configure:
 
-1. In Cloudflare Pages, create or open the **`max-games`** project connected to this repository. Configure:
-   - Root directory: `/` (repository root)
-   - Build command: `npm ci && npm run build:marketplace`
-   - Build output directory: `apps/marketplace/dist`
-   - Node.js version: `22.12` or later
-   - Production build variable: `VITE_API_BASE=https://market-place.maxgamesfactoryv3-1.workers.dev`
-2. Deploy the Marketplace API Worker from the repository root with `npx wrangler deploy --config wrangler.marketplace.toml`. This config intentionally has no `routes` entry, so it deploys to `workers.dev` without requiring a zone. It allows requests from `https://max-games.pages.dev` via `MARKETPLACE_ORIGIN`.
-3. The expected Marketplace Worker URL for the selected Cloudflare account is `https://market-place.maxgamesfactoryv3-1.workers.dev`. Confirm the URL shown after deployment matches, then rebuild/redeploy Pages after setting the exact `VITE_API_BASE` value; Vite variables are embedded at build time.
-4. Confirm that the Worker and Pages project use Cloudflare account `cfbebee3f0343be6fb2ed557bd4da8a1` and that the configured D1 database is the intended production database. The marketplace shares D1 with the Portal Worker; do not create a replacement database or run demo seed data remotely.
+- Root directory: `/`
+- Build command: `npm ci && npm run build:marketplace`
+- Deploy command: `npx wrangler deploy --config wrangler.marketplace.toml`
+- Build variable `CLOUDFLARE_ACCOUNT_ID`: `99960cd7f2ea8da54f2a37fa3d8beda3` (the account ID is also set in the Wrangler config)
+- Node.js: `22.12` or later
 
-The `pages.dev` + `workers.dev` arrangement is suitable for testing the public catalog/API. Customer sign-in relies on browser cookies across the Pages and Worker hostnames; browser third-party-cookie restrictions may prevent sign-in from working reliably. Production customer sessions, checkout, and downloads should use a custom domain with a same-origin API route and the trusted adapters described below.
+Use `wrangler.marketplace.toml` as the deployment config. The Worker name is `marketplace`, matching the Cloudflare Workers Build project. Do not select the Portal's `wrangler.toml`, and do not configure this as a Pages project. Commit/push changes to GitHub to trigger builds and deployments.
 
-## Validate and deploy
+## Customer sign-in provider
 
-Run checks before release:
+The Marketplace Worker has a service binding named `CUSTOMER_IDENTITY` to the separate `customer-identity` Worker. It implements `/start` and `/exchange` using OpenID Connect authorization-code flow with PKCE (S256), validates the provider's RS256 ID-token signature, issuer, audience, expiry and nonce, and only accepts the configured Marketplace callback.
 
-```sh
-npm ci
-npm run typecheck
-npm test
-npm run build:marketplace
-npx wrangler deploy --dry-run --config wrangler.marketplace.toml
-```
+Before deploying, replace `OIDC_ISSUER` and `OIDC_CLIENT_ID` in `wrangler.customer-identity.toml` with your provider values. Register this exact callback URL with the provider:
 
-Then deploy the API and storefront:
+`https://marketplace.maxjurrreau1350.workers.dev/account`
+
+Set the client secret securely, deploy the identity Worker first, and then deploy the Marketplace Worker with its service binding:
 
 ```sh
+npx wrangler secret put OIDC_CLIENT_SECRET --config wrangler.customer-identity.toml
+npx wrangler deploy --config wrangler.customer-identity.toml
+npm ci && npm run build:marketplace
 npx wrangler deploy --config wrangler.marketplace.toml
-npm run deploy:marketplace:pages
 ```
 
-Or configure the Pages project to build from Git on each push and deploy the Worker explicitly after reviewing changes. The Pages project build command is intentionally storefront-only; the root `npm run build` also builds the Portal Pages app.
+The repository intentionally does not contain provider credentials. Sign-in remains unavailable until a real OIDC issuer, client ID and secret are configured. Do not deploy the placeholder issuer/client ID.
 
-## Production readiness limits
+The Worker config sets `MARKETPLACE_ORIGIN` to `https://marketplace.maxjurrreau1350.workers.dev`. If Cloudflare displays a different workers.dev hostname, change this value in both Wrangler configs to that exact origin and redeploy. Keep API and storefront on the same origin for customer session cookies.
 
-The public catalog can display verified releases already projected into the marketplace tables. Empty catalog data is expected until a real release is published; no production seed or invented listings are included. Customer sign-in, paid checkout, and downloads will remain unavailable until trusted identity, payment, and download bindings are configured. Do not put credentials in Pages build variables or browser code. Complete the documented moderation, rate-limiting, payment-provider and artifact-delivery operational checks before enabling unrestricted public commerce.
+## Check before deploying
+
+Confirm the selected Cloudflare account is `99960cd7f2ea8da54f2a37fa3d8beda3`. The Marketplace and Portal configs use the same D1 database ID (`485a8af4-9c9e-40ef-b6e5-1bafd21c328d`) so they share the production database. Do not create a replacement database or run demo seed data remotely. Provision `DOWNLOADS_SECRET` as a Wrangler secret, never as a plaintext config variable, and bind only trusted payment/download adapters.
+
+The local validation commands, when available, are `npm run typecheck`, `npm test`, `npm run build:marketplace`, and `npx wrangler deploy --dry-run --config wrangler.marketplace.toml`. A successful build/deploy does not establish that production identity, payment, download, moderation, or publishing integrations are ready.
