@@ -1,6 +1,7 @@
-import { staffIdentity } from "./access";
-import { readObject } from "./customer-auth";
-import type { Env } from "./types";
+import { staffIdentity } from "./access.js";
+import { readObject } from "./customer-auth.js";
+import type { Env } from "./types.js";
+import { sportsDataApi } from "../../../services/sports-data/api.js";
 
 interface ObservationInput {
   league: string;
@@ -33,12 +34,14 @@ function parseInput(body: Record<string, unknown>): ObservationInput | null {
   if (typeof sourceUrl !== "string" || sourceUrl.length > 500) return null;
   let source: URL;
   try { source = new URL(sourceUrl); } catch { return null; }
-  // Source references are never fetched. Do not store credentials or query strings.
+  // References are not fetched. Do not retain URL credentials, query strings, or fragments.
   if (source.protocol !== "https:" || source.username || source.password || source.search || source.hash || source.href.length > 500) return null;
   return { league, gameDate, homeTeam: homeTeam.trim(), awayTeam: awayTeam.trim(), homeScore, awayScore, sourceUrl: source.href };
 }
 
 export async function sportsObservationsApi(request: Request, env: Env): Promise<Response | null> {
+  const data = await sportsDataApi(request, env);
+  if (data) return data;
   if (new URL(request.url).pathname !== "/api/sports/observations") return null;
   if (!["GET", "POST"].includes(request.method)) return json({ error: "Method not allowed" }, 405);
   const identity = await staffIdentity(request, env);
@@ -52,7 +55,10 @@ export async function sportsObservationsApi(request: Request, env: Env): Promise
   if (!/^[!-~]{8,255}$/.test(key)) return json({ error: "A valid Idempotency-Key is required" }, 400);
   let raw: Record<string, unknown>;
   try { raw = await readObject(request, 4096); }
-  catch (error) { return json({ error: error instanceof Error && error.message === "Request is too large" ? "Request is too large" : "Expected a JSON object" }, error instanceof Error && error.message === "Request is too large" ? 413 : 400); }
+  catch (error) {
+    const tooLarge = error instanceof Error && error.message === "Request is too large";
+    return json({ error: tooLarge ? "Request is too large" : "Expected a JSON object" }, tooLarge ? 413 : 400);
+  }
   const input = parseInput(raw);
   if (!input) return json({ error: "Invalid observation; enter a past or current game date, teams, final scores and a public HTTPS source URL without a query string" }, 400);
   const id = crypto.randomUUID();
